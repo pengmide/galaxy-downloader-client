@@ -10,7 +10,10 @@
   "scripts": {
     "dev": "vite",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.node.json --noEmit",
-    "build": "pnpm typecheck && vite build && vite build --config vite.cli.config.ts",
+    "build": "pnpm typecheck && vite build && vite build --config vite.cli.config.ts && pnpm build:xhs",
+    "build:xhs": "vite build --config vite.xhs.config.ts",
+    "setup:xhs": "node scripts/prepare-xhs.mjs",
+    "xhs": "node bin/xhs-download.mjs",
     "galaxy": "vite build --config vite.cli.config.ts && GALAXY_DEV=1 node dist-electron/cli/galaxy.mjs",
     "package": "pnpm engine:build && pnpm build && electron-builder --publish never",
     "engine:dev": "node scripts/prepare-engine.mjs",

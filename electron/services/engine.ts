@@ -33,10 +33,11 @@ export function redact(message: string): string {
 export class EngineProtocolError extends Error {}
 
 // Node's process API provides bounded pipes and cancellation; no shell wrapper or command-string library is needed.
-export function runProcess<T>(executable: string, args: string[], input: unknown, signal?: AbortSignal, onEvent?: (event: EngineEvent) => void, timeout = 120_000): Promise<T> {
+export function runProcess<T>(executable: string, args: string[], input: unknown, signal?: AbortSignal, onEvent?: (event: EngineEvent) => void, timeout = 120_000, lifecycle?: (pid: number, active: boolean) => void): Promise<T> {
   signal?.throwIfAborted()
   return new Promise((resolve, reject) => {
     const child = spawn(executable, args, { shell: false, windowsHide: true, detached: process.platform !== 'win32', stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', PYTHONUNBUFFERED: '1', PYTHONUTF8: '1', PYTHONIOENCODING: 'utf-8' } })
+    if (child.pid) lifecycle?.(child.pid, true)
     child.stdout.setEncoding('utf8'); child.stderr.setEncoding('utf8')
     let result: T | undefined
     let error = ''
@@ -45,6 +46,7 @@ export function runProcess<T>(executable: string, args: string[], input: unknown
     let bytes = 0
     let timedOut = false
     let stopping: Promise<void> | undefined
+    let stopFailure: Error | undefined
     const started = Date.now()
     // What the call was for, without the cookies and headers it carries.
     const request = input as { operation?: string; url?: string } | undefined
@@ -57,7 +59,22 @@ export function runProcess<T>(executable: string, args: string[], input: unknown
         killer.once('close', () => done())
         killer.once('error', () => { child.kill(); done() })
       })
-      else { try { process.kill(-child.pid, 'SIGTERM') } catch { child.kill() } }
+      else stopping = new Promise<void>(done => {
+        const pid = child.pid!
+        try { process.kill(-pid, 'SIGTERM') } catch { child.kill() }
+        // yt-dlp/FFmpeg run in this private group. A cancellation must not hang forever when a
+        // descendant ignores SIGTERM; join termination before the caller removes staging files.
+        const finish = () => { clearTimeout(force); clearTimeout(deadline); clearInterval(check); done() }
+        const force = setTimeout(() => {
+          try { process.kill(-pid, 'SIGKILL') } catch { /* The whole group already exited. */ }
+          // Continue polling: sending a signal is not the same as the group having exited.
+        }, 3000)
+        const deadline = setTimeout(() => { stopFailure = new Error('无法确认下载进程组已经停止。'); finish() }, 6000)
+        const check = setInterval(() => {
+          try { process.kill(-pid, 0) }
+          catch (error) { if ((error as NodeJS.ErrnoException).code === 'ESRCH') finish() }
+        }, 50)
+      })
     }
     const timer = setTimeout(() => { timedOut = true; stop() }, timeout)
     signal?.addEventListener('abort', stop, { once: true })
@@ -87,8 +104,10 @@ export function runProcess<T>(executable: string, args: string[], input: unknown
       // The onefile bootloader can close before taskkill has stopped FFmpeg.
       // Join the tree termination before callers clean up files opened by descendants.
       await stopping
+      if (child.pid && !stopFailure) lifecycle?.(child.pid, false)
       const took = `${Date.now() - started}ms`
-      if (signal?.aborted) { log.info(`取消 ${label} ${took}`); reject(new DOMException(i18n.t('queue:errors.cancelled'), 'AbortError')) }
+      if (stopFailure) reject(stopFailure)
+      else if (signal?.aborted) { log.info(`取消 ${label} ${took}`); reject(new DOMException(i18n.t('queue:errors.cancelled'), 'AbortError')) }
       else if (timedOut) { log.warn(`超时 ${label} ${took}`); reject(new Error(i18n.t('queue:errors.timeout'))) }
       else if (code !== 0 || result === undefined) {
         log.warn(`失败 ${label} 退出码 ${code} ${took}：${error.slice(-1500)}`)
@@ -106,7 +125,7 @@ export class Engine {
   kernelWheel?: string
   // YouTube serves machine-translated titles and descriptions, defaulting to English. The interface
   // language decides which translation the extractor asks for.
-  constructor(private root: string, private resources: string, private packaged: boolean, private locale: () => string = () => 'en') {}
+  constructor(private root: string, private resources: string, private packaged: boolean, private locale: () => string = () => 'en', private lifecycle?: (pid: number, active: boolean) => void) {}
 
   get ffmpeg(): string {
     const name = process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'
@@ -130,6 +149,6 @@ export class Engine {
 
   request<T>(request: EngineRequest, signal?: AbortSignal, onEvent?: (event: EngineEvent) => void): Promise<T> {
     const [executable, args] = this.command
-    return runProcess<T>(executable, args, { kernelWheel: this.kernelWheel, ...request, locale: this.locale(), ffmpeg: request.operation === 'version' ? undefined : this.ffmpeg, node: process.execPath }, signal, onEvent, ['download', 'process', 'render', 'audio', 'unpack'].includes(request.operation) ? 24 * 60 * 60 * 1000 : ['extract', 'captions'].includes(request.operation) ? 300_000 : 120_000)
+    return runProcess<T>(executable, args, { kernelWheel: this.kernelWheel, ...request, locale: this.locale(), ffmpeg: request.operation === 'version' ? undefined : this.ffmpeg, node: process.execPath }, signal, onEvent, ['download', 'process', 'render', 'audio', 'unpack'].includes(request.operation) ? 24 * 60 * 60 * 1000 : ['extract', 'captions'].includes(request.operation) ? 300_000 : 120_000, this.lifecycle)
   }
 }

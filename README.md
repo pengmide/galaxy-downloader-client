@@ -76,6 +76,18 @@ galaxy login "<url>"                             # open the sign-in window
 
 Add `--json` to any command for exactly one JSON object on stdout. Exit codes: `0` done, `1` failed, `2` a sign-in or verification is needed (`galaxy login`), `3` refused for a reason a sign-in does not lift (membership, purchase, encryption), `4` the app could not be reached.
 
+### Standalone Xiaohongshu CLI
+
+A separate entry accepts a share message and an output directory without starting or controlling the installed desktop app:
+
+```bash
+pnpm setup:xhs                 # after installing project dependencies
+pnpm build:xhs
+pnpm xhs "share message https://xhslink.com/o/xxx" -o ~/Downloads/xhs-videos
+```
+
+Defaults to the lowest available video quality; use `--quality best` for the highest. Batch input: `pnpm xhs --input links.txt -o ./videos`, with default concurrency 2 (adjustable using `--concurrency`); parsing remains serialized. It retains the browser runtime but shows no window during ordinary downloads. Use `pnpm xhs login` for its separate sign-in session. Also supports `parse`, `--format`, `--json`, `--timeout` and `--data-dir`; live-verified on macOS arm64. See the [standalone CLI guide (Chinese)](docs/xhs-cli.md) for setup, batch results, limits and cleanup. The existing `galaxy` desktop-control command is unchanged.
+
 ### Agent skill
 
 The [`galaxy-downloader`](./skills/galaxy-downloader/SKILL.md) skill teaches an agent (Claude Code, Codex, Cursor and others) to use the command:

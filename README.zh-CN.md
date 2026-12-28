@@ -76,6 +76,18 @@ galaxy login "<url>"                             # 打开登录窗口
 
 任何命令加上 `--json`，stdout 就只输出一个 JSON 对象。退出码：`0` 成功，`1` 失败，`2` 需要登录或验证（运行 `galaxy login`），`3` 遇到登录也解决不了的限制（会员、购买、加密），`4` 无法连接客户端。
 
+### 独立小红书 CLI（不依赖已安装 App）
+
+仓库另提供专用入口，直接传入分享文案并指定输出目录，不启动原版桌面 App：
+
+```bash
+pnpm setup:xhs                 # 项目依赖安装后执行一次
+pnpm build:xhs
+pnpm xhs "分享文案 https://xhslink.com/o/xxx" -o ~/Downloads/xhs-videos
+```
+
+默认最低可用画质；需要最高画质可加 `--quality best`。多个链接可用 `pnpm xhs --input links.txt -o ./videos`，默认并发 2，可用 `--concurrency` 调整，解析仍逐条进行。它仍使用浏览器内核，但正常下载不显示窗口；独立登录请运行 `pnpm xhs login`。还支持 `parse`、`--format`、`--json`、`--timeout` 和 `--data-dir`。目前在 macOS arm64 实测。准备、结果汇总、限制及清理方法见 [独立 CLI 文档](docs/xhs-cli.md)。原有 `galaxy` 命令的工作方式不变。
+
 ### Agent 技能
 
 [`galaxy-downloader`](./skills/galaxy-downloader/SKILL.md) 技能教 Agent（Claude Code、Codex、Cursor 等）使用这个命令：
