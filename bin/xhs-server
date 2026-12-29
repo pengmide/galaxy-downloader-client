@@ -1,0 +1,5 @@
+#!/bin/sh
+# Compatibility entry; new callers should use ./xhs from the repository root.
+set -eu
+base=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+exec "$base/xhs" "$@"

@@ -1,0 +1,5 @@
+#!/bin/sh
+# Unified repository entry. No installed wrapper or persistent client config required.
+set -eu
+base=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+exec python3 -I "$base/deploy/xhs/server.py" "$@"

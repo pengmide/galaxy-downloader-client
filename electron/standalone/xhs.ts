@@ -26,6 +26,7 @@ export async function rollbackDownloads(): Promise<void> {
 
 type Parsed = { plan: ParsePlan; item: MediaItem }
 type Report = (message: string) => void
+type StagingLifecycle = (directory: string, active: boolean) => void
 type JobResult = { index: number; ok: boolean; status: 'completed' | 'failed' | 'cancelled' | 'skipped'; code?: number; error?: string; files?: string[] } & Record<string, unknown>
 
 function allowed(url: URL): void {
@@ -101,7 +102,7 @@ async function parseOne(parser: Parser, input: string, signal: AbortSignal, repo
   return { plan, item }
 }
 
-async function downloadOne(engine: Engine, parsed: Parsed, request: XhsRequest, signal: AbortSignal, report: Report): Promise<Record<string, unknown> & { files: string[] }> {
+async function downloadOne(engine: Engine, parsed: Parsed, request: XhsRequest, signal: AbortSignal, report: Report, stagingLifecycle: StagingLifecycle): Promise<Record<string, unknown> & { files: string[] }> {
   const { plan, item } = parsed
   const source = plan.sources.get(item.id)
   if (source?.kind !== 'engine') throw new Error('没有找到可用的视频下载来源。')
@@ -122,6 +123,7 @@ async function downloadOne(engine: Engine, parsed: Parsed, request: XhsRequest, 
   }
   try {
     try {
+      stagingLifecycle(staging, true)
       report(`正在下载：${item.title}（${selected.label}）`)
       const downloaded = await engine.request<{ files: string[] }>({
         ...source.request, operation: 'download', videoFormatId: selected.id,
@@ -139,7 +141,10 @@ async function downloadOne(engine: Engine, parsed: Parsed, request: XhsRequest, 
       target = await publish(file, output, name, signal)
       pending.add(target)
     } finally {
-      await rm(staging, { recursive: true, force: true }).catch(() => report('本次临时目录清理失败，请检查输出目录中的 .xhs-download-*。'))
+      try {
+        await rm(staging, { recursive: true, force: true })
+        stagingLifecycle(staging, false)
+      } catch { report('本次临时目录清理失败，请检查输出目录中的 .xhs-download-*。') }
     }
     signal.throwIfAborted()
     report('下载完成。')
@@ -150,13 +155,13 @@ async function downloadOne(engine: Engine, parsed: Parsed, request: XhsRequest, 
   }
 }
 
-export async function executeXhs(request: XhsRequest, signal: AbortSignal, lifecycle: (pid: number, active: boolean) => void): Promise<Record<string, unknown>> {
+export async function executeXhs(request: XhsRequest, signal: AbortSignal, lifecycle: (pid: number, active: boolean) => void, stagingLifecycle: StagingLifecycle): Promise<Record<string, unknown>> {
   if (request.command === 'login') return login(request.input ? await resolveShare(request.input, signal) : 'https://www.xiaohongshu.com/explore', signal)
   const engine = new Engine(request.root, path.join(request.root, 'resources'), false, () => 'zh', lifecycle)
   const parser = new Parser(engine, browser, (url, init) => browser.fetch(url, init), (url, method, signal) => browser.redirect(url, method, signal))
   if (!request.batch) {
     const parsed = await parseOne(parser, request.inputs[0], signal, progress)
-    return request.command === 'parse' ? metadata(parsed) : downloadOne(engine, parsed, request, signal, progress)
+    return request.command === 'parse' ? metadata(parsed) : downloadOne(engine, parsed, request, signal, progress, stagingLifecycle)
   }
 
   // Each worker owns at most one whole job. Only parsing is serialized; completed plans can
@@ -192,7 +197,7 @@ export async function executeXhs(request: XhsRequest, signal: AbortSignal, lifec
         if (!parsed) { jobs[offset] = { index, ok: false, status: 'skipped', code: 2, error: '因其他任务需要登录/验证，本项未解析。' }; continue }
         if (request.command === 'parse') jobs[offset] = { index, ok: true, status: 'completed', ...metadata(parsed) }
         else {
-          const reply = await downloadOne(engine, parsed, request, signal, report)
+          const reply = await downloadOne(engine, parsed, request, signal, report, stagingLifecycle)
           // Commit this batch item synchronously with its result. A later failure or cancellation
           // can roll back only a still-pending item, never any previously completed neighbour.
           for (const file of reply.files) pending.delete(file)

@@ -86,7 +86,9 @@ pnpm build:xhs
 pnpm xhs "分享文案 https://xhslink.com/o/xxx" -o ~/Downloads/xhs-videos
 ```
 
-默认最低可用画质；需要最高画质可加 `--quality best`。多个链接可用 `pnpm xhs --input links.txt -o ./videos`，默认并发 2，可用 `--concurrency` 调整，解析仍逐条进行。它仍使用浏览器内核，但正常下载不显示窗口；独立登录请运行 `pnpm xhs login`。还支持 `parse`、`--format`、`--json`、`--timeout` 和 `--data-dir`。目前在 macOS arm64 实测。准备、结果汇总、限制及清理方法见 [独立 CLI 文档](docs/xhs-cli.md)。原有 `galaxy` 命令的工作方式不变。
+默认最低可用画质；需要最高画质可加 `--quality best`。多个链接可用 `pnpm xhs --input links.txt -o ./videos`，默认并发 2，可用 `--concurrency` 调整，解析仍逐条进行。它仍使用浏览器内核，但正常下载不显示窗口；独立登录请运行 `pnpm xhs login`。还支持 `parse`、`--format`、`--json`、`--timeout` 和 `--data-dir`。已在 macOS arm64 和一套 Linux x64 临时容器中实测，具体权限与登录边界见文档。准备、结果汇总、限制及清理方法见 [独立 CLI 文档](docs/xhs-cli.md)。服务器镜像、独立后台任务、持久数据目录及 Mac 临时扫码入口见 [服务器部署文档](docs/xhs-server.md)；部署包仍需在最终环境验收。原有 `galaxy` 命令的工作方式不变。
+
+服务器使用入口已统一为仓库根目录的 `Dockerfile` 和 `./xhs`。同步完整仓库到服务器后用 `./xhs deploy` 构建/检查；Mac 可通过命令前的 `XHS_SSH_HOST`、`XHS_SERVER_HOME` 环境变量直接发任务，无须在 config 目录保存业务脚本或安装本地下载运行时。详见服务器部署文档。
 
 ### Agent 技能
 

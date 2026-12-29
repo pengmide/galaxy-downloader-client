@@ -46,3 +46,7 @@ engine-build/
 /*.png
 
 engine/__pycache__/
+
+# Optional verified Linux build inputs; never commit runtime archives.
+/deploy/xhs/vendor/*
+!/deploy/xhs/vendor/README.md

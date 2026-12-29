@@ -86,7 +86,9 @@ pnpm build:xhs
 pnpm xhs "share message https://xhslink.com/o/xxx" -o ~/Downloads/xhs-videos
 ```
 
-Defaults to the lowest available video quality; use `--quality best` for the highest. Batch input: `pnpm xhs --input links.txt -o ./videos`, with default concurrency 2 (adjustable using `--concurrency`); parsing remains serialized. It retains the browser runtime but shows no window during ordinary downloads. Use `pnpm xhs login` for its separate sign-in session. Also supports `parse`, `--format`, `--json`, `--timeout` and `--data-dir`; live-verified on macOS arm64. See the [standalone CLI guide (Chinese)](docs/xhs-cli.md) for setup, batch results, limits and cleanup. The existing `galaxy` desktop-control command is unchanged.
+Defaults to the lowest available video quality; use `--quality best` for the highest. Batch input: `pnpm xhs --input links.txt -o ./videos`, with default concurrency 2 (adjustable using `--concurrency`); parsing remains serialized. It retains the browser runtime but shows no window during ordinary downloads. Use `pnpm xhs login` for its separate sign-in session. Also supports `parse`, `--format`, `--json`, `--timeout` and `--data-dir`; live-verified on macOS arm64 and in a temporary Linux x64 container (see the documented permission and sign-in limits). See the [standalone CLI guide (Chinese)](docs/xhs-cli.md) for setup, batch results, limits and cleanup, and the [server deployment guide (Chinese)](docs/xhs-server.md) for the image, detached jobs, persistent data and temporary Mac sign-in viewer. The deployment package still needs final-environment acceptance. The existing `galaxy` desktop-control command is unchanged.
+
+The server workflow uses two repository entry points: the root `Dockerfile` and `./xhs`. After syncing the complete repository to the server, `./xhs deploy` builds/checks it. Mac callers can pass `XHS_SSH_HOST` and `XHS_SERVER_HOME` inline; no client config script or local download runtime is required. See the server deployment guide.
 
 ### Agent skill
 

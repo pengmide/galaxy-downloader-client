@@ -2,6 +2,7 @@
 // Launch a dedicated browser process, never the installed desktop app or its control socket.
 import { spawn, spawnSync } from 'node:child_process'
 import { setTimeout as delay } from 'node:timers/promises'
+import { rm } from 'node:fs/promises'
 import { setTimeout, clearTimeout } from 'node:timers'
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs'
 import { Buffer } from 'node:buffer'
@@ -40,9 +41,18 @@ function profile(directory) {
   return realpathSync(directory)
 }
 
-function collectInputs(words, file) {
-  const rows = []
-  if (words.length) rows.push(words.join(' ').trim())
+function collectInputs(words, file, sharesJson) {
+  // Keep each positional share intact: joining can silently discard an invalid
+  // argument whenever another argument contains a valid URL.
+  const rows = words.map(word => word.trim()).filter(Boolean)
+  if (sharesJson !== undefined) {
+    const filename = absolute(sharesJson)
+    const info = statSync(filename)
+    if (!info.isFile() || info.size > 2 * 1024 * 1024) throw new Error('结构化输入必须是最多 2 MiB 的 JSON 文件。')
+    const value = JSON.parse(readFileSync(filename, 'utf8'))
+    if (!value || !Array.isArray(value.shares) || !value.shares.every(share => typeof share === 'string')) throw new Error('结构化输入缺少有效分享文案列表。')
+    rows.push(...value.shares.map(share => share.trim()).filter(Boolean))
+  }
   if (file !== undefined) {
     const filename = absolute(file)
     const info = statSync(filename)
@@ -71,7 +81,7 @@ function collectInputs(words, file) {
 async function launch(command, words, cmd) {
   const options = cmd.optsWithGlobals()
   json = options.json || false
-  const { inputs, duplicates, batch } = collectInputs(words, options.input)
+  const { inputs, duplicates, batch } = collectInputs(words, options.input, options.sharesJson)
   if (command === 'login' && (batch || inputs.length > 1)) throw new Error('login 只接受一个可选的分享链接，不支持链接文件或批量输入。')
   if (command !== 'login' && !inputs.length) throw new Error('请传入小红书链接、分享文案，或通过 --input 指定非空链接文件。')
   const entry = path.join(root, 'dist-electron/xhs/main.cjs')
@@ -100,6 +110,8 @@ async function launch(command, words, cmd) {
   child.stderr.pipe(process.stderr, { end: false })
   let reply = '', result, spawnError, cancelled = false, watchdog, timedOut = false
   const groups = new Set()
+  const staging = new Set()
+  let forced = false
   const killPid = (pid, signal) => {
     if (!Number.isSafeInteger(pid) || pid <= 0) return
     try {
@@ -111,17 +123,26 @@ async function launch(command, words, cmd) {
     for (const pid of groups) killPid(pid, signal)
     killPid(child.pid, signal)
   }
+  const forceStop = () => { forced = true; kill('SIGKILL') }
+  const signalMain = () => { try { child.kill('SIGTERM') } catch { /* Already exited. */ } }
   const cancel = () => {
-    if (cancelled) { kill('SIGKILL'); return }
+    if (cancelled) { forceStop(); return }
     cancelled = true
-    kill('SIGTERM')
-    watchdog = setTimeout(() => kill('SIGKILL'), 10000)
+    // Ask main to abort and join its engines before tearing down Chromium. A group SIGTERM
+    // kills GPU/network/zygote processes first and can make main crash before its finally runs.
+    const channel = child.stdio[3]
+    try {
+      if (!channel.destroyed && channel.writable) channel.write('cancel\n', error => { if (error) signalMain() })
+      else signalMain()
+    } catch { signalMain() }
+    watchdog = setTimeout(forceStop, 10000)
     watchdog.unref()
   }
   // Outer deadline covers startup and shutdown too, not just the work inside Electron. Allow the
   // worker a short cleanup grace; its engine cancels its own separately-created process group.
   const deadline = setTimeout(() => { timedOut = true; cancel() }, (options.timeout + 10) * 1000)
   process.on('SIGINT', cancel); process.on('SIGTERM', cancel); process.on('SIGHUP', cancel)
+  child.stdio[3].on('error', () => { /* A failed cancellation write falls back to main's signal handler. */ })
   child.stdio[3].setEncoding('utf8')
   child.stdio[3].on('data', chunk => {
     reply += chunk
@@ -132,8 +153,15 @@ async function launch(command, words, cmd) {
       try {
         const message = JSON.parse(line)
         if (message.event === 'engine' && Number.isSafeInteger(message.pid) && message.pid > 0) {
-          if (message.active) { groups.add(message.pid); if (cancelled) killPid(message.pid, 'SIGTERM') }
+          if (message.active) { groups.add(message.pid); if (forced) killPid(message.pid, 'SIGKILL') }
           else groups.delete(message.pid)
+        } else if (message.event === 'staging') {
+          const directory = message.directory
+          if (typeof directory !== 'string' || !path.isAbsolute(directory) || !/^\.xhs-download-[A-Za-z0-9]{6,}$/.test(path.basename(directory))) throw new Error('无效的临时目录。')
+          if (message.active) {
+            if (path.dirname(directory) !== realpathSync(payload.output)) throw new Error('临时目录不在输出目录内。')
+            staging.add(directory)
+          } else staging.delete(directory)
         } else if (message.event === 'result') result = message.result
       } catch { spawnError = new Error('浏览器进程返回了无效协议。'); cancel() }
     }
@@ -153,9 +181,17 @@ async function launch(command, words, cmd) {
     if (groups.size) await delay(50)
   }
   if (groups.size) throw new Error('已发送终止信号，但无法确认所有下载进程组已退出，请检查本次 CLI 进程。')
+  // Main can still crash or require a forced stop. Remove only directories registered by this
+  // invocation, after all its engines have stopped; never scan other tasks or remove final files.
+  let cleanupFailed = false
+  for (const directory of staging) {
+    try { await rm(directory, { recursive: true, force: true }) }
+    catch { cleanupFailed = true }
+  }
   if (cancelled) result = { ...(batch ? result : undefined), ok: false, code: timedOut ? 1 : 130, error: timedOut ? '操作超时，已停止浏览器和下载进程。' : '操作已取消。' }
   if (spawnError) throw spawnError
   if (!result || typeof result.ok !== 'boolean') throw new Error(`浏览器进程未返回有效结果（退出码 ${exit}）。`)
+  if (cleanupFailed) result = { ...result, ok: false, code: result.code || 1, error: `${result.error || ''} 本次临时目录未能清理，请检查输出目录中的 .xhs-download-*。`.trim() }
   if (json) process.stdout.write(JSON.stringify(result) + '\n')
   else if (result.batch) {
     for (const job of result.jobs) {
@@ -181,6 +217,7 @@ program.name('xhs-download').description('独立小红书视频下载器；支�
   .option('-o, --output <directory>', '视频保存目录', path.join(homedir(), 'Downloads', 'xhs-videos'))
   .option('--data-dir <directory>', '本 CLI 专用会话目录（新目录必须为空）', path.join(homedir(), '.galaxy-xhs-cli'))
   .option('-i, --input <file>', 'UTF-8 链接文件，每行一条链接或分享文案')
+  .addOption(new Option('--shares-json <file>', '内部：从私有任务文件读取完整分享文案').hideHelp())
   .addOption(new Option('--quality <mode>', '默认画质偏好；指定 --format ID 时以 ID 为准').choices(['lowest', 'best']).default('lowest'))
   .option('--format <id>', '指定画质 ID；best 表示按 --quality 自动选择', 'best')
   .option('--concurrency <count>', '最多同时处理的任务数（1～8）；解析始终串行', value => {

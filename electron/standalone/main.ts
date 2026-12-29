@@ -22,9 +22,13 @@ const cancel = (reason: Error) => {
 const userCancel = () => cancel(Object.assign(new Error('操作已取消。'), { code: 130 }))
 // A writable socket handles backpressure and UTF-8 across arbitrarily split writes. A synchronous
 // writeSync of a large batch JSON can return a partial write or EAGAIN on the launcher pipe.
-const channel = new Socket({ fd: 3, readable: false, writable: true })
+const channel = new Socket({ fd: 3, readable: true, writable: true })
+// This private pipe belongs only to the Node launcher. Any inbound byte requests cancellation;
+// Chromium's renderer has neither this descriptor nor access to the protocol.
+channel.once('data', userCancel)
 channel.on('error', () => cancel(new Error('调用终端已断开。')))
 const engineLifecycle = (pid: number, active: boolean) => { channel.write(JSON.stringify({ event: 'engine', pid, active }) + '\n') }
+const stagingLifecycle = (directory: string, active: boolean) => { channel.write(JSON.stringify({ event: 'staging', directory, active }) + '\n') }
 process.umask(0o077)
 const dataDir = process.env.GALAXY_XHS_DATA_DIR
 if (!dataDir || !path.isAbsolute(dataDir)) throw new Error('请通过 bin/xhs-download.mjs 启动此入口。')
@@ -66,7 +70,7 @@ void (async () => {
     const { executeXhs, closeBrowser, rollbackDownloads, commandError } = await import('./xhs')
     close = closeBrowser; rollback = rollbackDownloads
     try {
-      const reply = await executeXhs(request, controller.signal, engineLifecycle)
+      const reply = await executeXhs(request, controller.signal, engineLifecycle, stagingLifecycle)
       if (!batch) controller.signal.throwIfAborted()
       result = { ok: true, ...reply }
       code = result.ok ? 0 : typeof reply.code === 'number' ? reply.code : 1
