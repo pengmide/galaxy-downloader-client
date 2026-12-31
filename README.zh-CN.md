@@ -90,6 +90,67 @@ pnpm xhs "分享文案 https://xhslink.com/o/xxx" -o ~/Downloads/xhs-videos
 
 服务器使用入口已统一为仓库根目录的 `Dockerfile` 和 `./xhs`。同步完整仓库到服务器后用 `./xhs deploy` 构建/检查；Mac 可通过命令前的 `XHS_SSH_HOST`、`XHS_SERVER_HOME` 环境变量直接发任务，无须在 config 目录保存业务脚本或安装本地下载运行时。详见服务器部署文档。
 
+#### 从 Mac 发起服务器下载：单链接与多链接并行
+
+以下假设服务器已按 [服务器部署文档](docs/xhs-server.md) 部署并验证。在 Mac 终端进入仓库，将占位值替换成已有 SSH 别名和服务器部署目录：
+
+```bash
+cd /path/to/galaxy-downloader-client
+export XHS_SSH_HOST=your-ssh-alias
+export XHS_SERVER_HOME=/absolute/server/xhs-cli
+```
+
+这些变量只对当前终端生效，不会写入配置文件。它们是连接设置，不是凭证；SSH 密码、私钥不要放进命令行或环境变量值，继续使用已有 SSH 身份。
+
+**提交下载命令就是启动开关**：`./xhs` 通过 SSH 把任务交给服务器，服务器使用已有镜像启动任务容器，不需要先手动启动容器、另开常驻下载服务或每次重新构建。任务完成后容器停止，视频和任务结果仍在服务器。成功提交并拿到任务编号后，关闭 Mac 终端不会主动取消服务器任务。
+
+下面的提交方式**任选一种**，把分享内容占位值替换为你有权保存的真实内容：
+
+**下载一个链接或一份完整分享文案：**
+
+```bash
+./xhs download '第1条分享链接或完整文案'
+```
+
+**多个链接一次提交：** 每条链接或文案分别加引号。默认同时下载 **2 个**，有空位后接着下载后面的有效条目；链接解析仍逐条进行。
+
+```bash
+./xhs download \
+  '第1条分享链接或完整文案' \
+  '第2条分享链接或完整文案' \
+  '第3条分享链接或完整文案'
+```
+
+如果需要同时下载 **3 个**，明确指定并发数即可；建议先从默认的 2 开始：
+
+```bash
+./xhs download --concurrency 3 \
+  '第1条分享链接' '第2条分享链接' '第3条分享链接'
+```
+
+**链接多时用文件提交：** 在 Mac 准备 `links.txt`，每行一条真实分享链接，空行和以 `#` 开头的注释行会被忽略，然后执行：
+
+```bash
+./xhs download --input ./links.txt
+```
+
+文件方式同样默认并行下载 2 个，加 `--concurrency 3` 可调整。画质默认最低可用，需要最高画质加 `--quality best`。成品直接保存到配置的**服务器视频目录**，只有指定 `--output` 时才放进其相对子目录，不会下载到 Mac。
+
+**一批链接共用一个容器**，不是每个链接启动一个。同一份 CLI 会话只允许一个活跃操作，不要通过多个终端分别提交下载命令来实现并行；第二个活跃操作会被拒绝，而不是自动排队。要并行，就把链接放进同一批。
+
+提交后会返回一个任务编号，将下面的 `JOB_ID` 换成它：
+
+```bash
+./xhs jobs                # 查看任务列表
+./xhs status JOB_ID       # 查看状态及实际业务结果
+./xhs logs JOB_ID         # 查看最近运行日志
+./xhs wait JOB_ID         # 等待最终结果
+./xhs cancel JOB_ID       # 明确请求取消任务
+./xhs remove JOB_ID       # 只删除已经停止的容器
+```
+
+等待时按 Ctrl+C 只结束等待，不会取消服务器任务。取消后用 `wait` 确认任务结束；`remove` 不删除成品视频、CLI 登录状态或保留的任务输入/结果。这些用法说明不代替文档中仍待完成的真人登录和不同笔记批量验收。
+
 ### Agent 技能
 
 [`galaxy-downloader`](./skills/galaxy-downloader/SKILL.md) 技能教 Agent（Claude Code、Codex、Cursor 等）使用这个命令：

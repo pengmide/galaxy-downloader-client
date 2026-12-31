@@ -90,6 +90,67 @@ Defaults to the lowest available video quality; use `--quality best` for the hig
 
 The server workflow uses two repository entry points: the root `Dockerfile` and `./xhs`. After syncing the complete repository to the server, `./xhs deploy` builds/checks it. Mac callers can pass `XHS_SSH_HOST` and `XHS_SERVER_HOME` inline; no client config script or local download runtime is required. See the server deployment guide.
 
+#### Server downloads from a Mac: single links and parallel batches
+
+These examples assume the server is already deployed and verified using the [server deployment guide](docs/xhs-server.md). In a Mac terminal, open this repository and set your existing SSH alias and server deployment directory:
+
+```bash
+cd /path/to/galaxy-downloader-client
+export XHS_SSH_HOST=your-ssh-alias
+export XHS_SERVER_HOME=/absolute/server/xhs-cli
+```
+
+These variables affect only the current terminal; no config file is written. They are connection settings, not credentials: keep SSH passwords and private keys out of command arguments/environment values and continue using your existing SSH identity.
+
+Submitting a download is the start button: `./xhs` sends the request over SSH, and the server starts a task container from its existing image. There is no separate always-on downloader service to start and no need to rebuild the image for each download. The container stops when the task finishes; videos and task results remain on the server. Once submission succeeds and returns a job ID, closing the Mac terminal does not actively cancel the server task.
+
+Choose **one** submission method below and replace the share placeholders with content you have permission to save:
+
+**One link or complete share message:**
+
+```bash
+./xhs download 'FIRST_SHARE_LINK_OR_MESSAGE'
+```
+
+**Several links in one batch:** quote each link/message separately. Downloads default to concurrency **2**; when a slot becomes available, the next ready item can download. Link parsing remains one at a time.
+
+```bash
+./xhs download \
+  'FIRST_SHARE_LINK_OR_MESSAGE' \
+  'SECOND_SHARE_LINK_OR_MESSAGE' \
+  'THIRD_SHARE_LINK_OR_MESSAGE'
+```
+
+To download up to **3** items at once, submit the batch with an explicit limit (the default of 2 is a good starting point):
+
+```bash
+./xhs download --concurrency 3 \
+  'FIRST_SHARE_LINK' 'SECOND_SHARE_LINK' 'THIRD_SHARE_LINK'
+```
+
+**A file with many links:** create `links.txt` on the Mac with one real share link per line. Empty lines and lines starting with `#` are ignored. Submit the file using:
+
+```bash
+./xhs download --input ./links.txt
+```
+
+This also defaults to concurrency 2; add `--concurrency 3` to change it. Video quality defaults to the lowest available; add `--quality best` for the highest. Files go directly into the configured **server** video directory unless `--output` selects a relative subdirectory.
+
+**One batch uses one container**, not one container per link. The same CLI session allows only one active operation: do not open multiple terminals and submit separate download commands to get parallelism. A second active operation is rejected rather than queued; put the links in one batch instead.
+
+Every submission returns a job ID. Replace `JOB_ID` below with that value:
+
+```bash
+./xhs jobs                # list tasks
+./xhs status JOB_ID       # inspect status and the business result
+./xhs logs JOB_ID         # inspect recent logs
+./xhs wait JOB_ID         # wait for the final result
+./xhs cancel JOB_ID       # explicitly request cancellation
+./xhs remove JOB_ID       # remove a stopped container only
+```
+
+Ctrl+C during `wait` only ends the wait, not the server task. After `cancel`, use `wait` to confirm it has finished. `remove` does not delete videos, the CLI sign-in session or retained task inputs/results. These batch instructions do not replace the documented real-login and distinct-note acceptance checks.
+
 ### Agent skill
 
 The [`galaxy-downloader`](./skills/galaxy-downloader/SKILL.md) skill teaches an agent (Claude Code, Codex, Cursor and others) to use the command:
